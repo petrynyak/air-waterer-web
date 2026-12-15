@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f7d4f">
+<title>Поливалка для відводків</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #f6f7f5; --card: #ffffff; --text: #1d2420; --muted: #5f6b64; --line: #d9dfdb;
+    --accent: #2f7d4f; --accent-text: #ffffff; --bad: #b3261e; --warn: #9a6700; --good: #2f7d4f;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121614; --card: #1b201d; --text: #e7ece9; --muted: #9aa6a0; --line: #2e3631;
+      --accent: #5fbf86; --accent-text: #0d1a12; --bad: #ff8a80; --warn: #ffcc66; --good: #7ed9a1;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 14px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; flex: 1 1 auto; }
+  #conn { font-size: 14px; color: var(--muted); }
+  main { max-width: 760px; margin: 0 auto; padding: 12px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  section h2 { font-size: 16px; margin: 0 0 10px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 10px; padding: 9px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 6px 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .stat .k { font-size: 12px; color: var(--muted); }
+  .stat .v { font-size: 18px; font-weight: 600; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .bad { color: var(--bad); } .warn { color: var(--warn); } .good { color: var(--good); }
+  input, select { font: inherit; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+  input[type=number] { width: 110px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .settings td:first-child { width: 55%; }
+  .settings .hint { display: block; font-size: 12px; color: var(--muted); }
+  .settings tr.changed td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  progress { width: 100%; height: 14px; }
+  #log { max-height: 60vh; overflow: auto; }
+  #console { font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; max-height: 180px; overflow: auto; color: var(--muted); }
+  #nobt { display: none; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Поливалка для відводків</h1>
+  <span id="conn">не підключено</span>
+  <button id="btnConnect" class="primary">Підключити</button>
+  <button id="btnDisconnect" class="hidden">Відключити</button>
+</header>
+<main>
+  <section id="nobt">
+    <h2 class="bad">Bluetooth недоступний у цьому браузері</h2>
+    <p>Відкрий сторінку в Chrome на Android (або Chrome чи Edge на комп'ютері) за адресою https://. Перевір, що Bluetooth і геолокація на телефоні ввімкнені.</p>
+  </section>
+
+  <section id="help">
+    <h2>Як підключитися</h2>
+    <p>Натисни кнопку на пристрої, щоб він увімкнув Bluetooth: світлодіод коротко блимає раз на 2 секунди. Потім натисни «Підключити» і вибери пристрій «AW-…». Після підключення сторінка сама синхронізує час.</p>
+  </section>
+
+  <section id="secStatus" class="hidden">
+    <h2>Стан</h2>
+    <div class="grid" id="stats"></div>
+    <div class="row">
+      <button data-cmd="measure">Поміряти зараз</button>
+      <button data-cmd="identify">Блимнути</button>
+      <button id="btnSync">Синхронізувати час</button>
+    </div>
+    <p class="muted" id="syncNote"></p>
+  </section>
+
+  <section id="secLog" class="hidden">
+    <h2>Журнал</h2>
+    <div class="row">
+      <button id="btnLog" class="primary">Зчитати журнал</button>
+      <button id="btnCsv" disabled>Зберегти CSV</button>
+      <label class="muted"><input type="checkbox" id="onlyWater" checked> лише полив і проблеми</label>
+    </div>
+    <progress id="logProg" value="0" max="1" class="hidden"></progress>
+    <p class="muted" id="logNote"></p>
+    <div id="log"></div>
+  </section>
+
+  <section id="secSettings" class="hidden">
+    <h2>Налаштування</h2>
+    <table class="settings"><tbody id="settingsBody"></tbody></table>
+    <div class="row">
+      <button id="btnSave" class="primary" disabled>Зберегти зміни</button>
+      <button id="btnReload">Перечитати</button>
+    </div>
+    <p class="muted" id="settingsNote"></p>
+  </section>
+
+  <section id="secCalib" class="hidden">
+    <h2>Калібрування і перевірка</h2>
+    <p class="muted">Датчик вологості: встав його в сухий ґрунт і натисни «Сухо», потім у добре политий і натисни «Мокро».</p>
+    <div class="row">
+      <button data-cmd="calib dry">Сухо</button>
+      <button data-cmd="calib wet">Мокро</button>
+    </div>
+    <p class="muted">Батарея: поміряй напругу тестером на тримачі і введи її.</p>
+    <div class="row">
+      <input type="number" id="vbatIn" step="0.01" min="2.5" max="4.4" placeholder="3.95"> В
+      <button id="btnVbat">Записати</button>
+    </div>
+    <p class="muted">Насос: увімкнути на кілька секунд, щоб перевірити подачу води.</p>
+    <div class="row">
+      <input type="number" id="pumpIn" min="1" max="60" value="5"> с
+      <button id="btnPump">Увімкнути насос</button>
+      <button id="btnCheck">Вечірня перевірка зараз</button>
+    </div>
+  </section>
+
+  <section id="secOta" class="hidden">
+    <h2>Оновлення прошивки</h2>
+    <p class="muted">Файл firmware.bin з .pio/build/ota або .pio/build/usb. Налаштування і журнал лишаються. Якщо нова прошивка не запуститься, пристрій сам повернеться до старої.</p>
+    <div class="row">
+      <input type="file" id="otaFile" accept=".bin,application/octet-stream">
+    </div>
+    <div class="row">
+      <label class="muted">Розмір шматка
+        <select id="otaChunk">
+          <option value="509" selected>509 Б (швидко)</option>
+          <option value="244">244 Б</option>
+          <option value="180">180 Б (якщо падає)</option>
+        </select>
+      </label>
+      <button id="btnOta" class="primary" disabled>Оновити</button>
+      <button id="btnOtaAbort" class="hidden">Скасувати</button>
+    </div>
+    <progress id="otaProg" value="0" max="1" class="hidden"></progress>
+    <p class="muted" id="otaNote"></p>
+  </section>
+
+  <section id="secService" class="hidden">
+    <h2>Службове</h2>
+    <div class="row">
+      <button data-cmd="sleep">Завершити і заснути</button>
+      <button data-cmd="reboot">Перезапустити</button>
+      <button data-cmd="log clear" data-confirm="Очистити весь журнал на пристрої?" class="danger">Очистити журнал</button>
+      <button data-cmd="reset settings" data-confirm="Повернути заводські налаштування? Калібрування теж скинеться." class="danger">Заводські налаштування</button>
+    </div>
+    <details>
+      <summary class="muted">Обмін з пристроєм</summary>
+      <div id="console"></div>
+    </details>
+  </section>
+
+  <p class="muted">air-waterer · сторінка працює без інтернету після першого відкриття.</p>
+</main>
+
+<script>
+"use strict";
+
+// ---------- Протокол (docs/ble-protocol.md) ----------
+const BASE = "-5e7a-4c7e-9b1d-2c3a7f00e5a1";
+const UUID = {
+  service: "6e7a0001" + BASE, info: "6e7a0002" + BASE, settings: "6e7a0003" + BASE,
+  time: "6e7a0004" + BASE, cmd: "6e7a0005" + BASE, result: "6e7a0006" + BASE,
+  logCtrl: "6e7a0007" + BASE, logData: "6e7a0008" + BASE,
+  otaCtrl: "6e7a0009" + BASE, otaData: "6e7a000a" + BASE,
+};
+const VALID_EPOCH = 1700000000;
+const REC = 128;
+
+const EVENTS = {
+  1: "Старт", 2: "Вологості досить", 3: "Полито", 4: "Шланг зливає назад",
+  5: "Вода скінчилась", 6: "Мало заряду: без поливу", 7: "Мало заряду: сон",
+  8: "Насос зупинено: просідання", 9: "Синхронізація часу", 10: "Налаштування",
+  11: "Калібрування", 12: "Оновлення прошивки", 13: "Bluetooth", 14: "Помилка",
+  15: "Перевірка насоса", 16: "Кварц",
+};
+const WATER_TYPES = new Set([2, 3, 4, 5, 6, 7, 8, 12, 14, 16]);
+
+// key, label, min, max, hint (межі з таблиці налаштувань)
+const SETTINGS = [
+  ["name", "Назва пристрою", null, null, "до 24 байтів; порожньо = номер чипа"],
+  ["soil_min", "Поливати, якщо вологість нижче, %", 0, 100, ""],
+  ["water_s", "Тривалість поливу, с", 1, 120, ""],
+  ["extra_s", "Надбавка до другого поливу, с", 0, 120, ""],
+  ["recheck_min", "Повторний вимір через, хв", 1, 60, ""],
+  ["rise_min", "Вологість має зрости щонайменше на, п.п.", 1, 50, ""],
+  ["wake_min", "Пробуджуватися для виміру світла раз на, хв", 1, 120, ""],
+  ["dark_mv", "Поріг «темно», мВ", 100, 3300, "вище = темніше; поточне значення в «Стані»"],
+  ["dark_n", "Вимірів «темно» поспіль для ночі", 1, 10, ""],
+  ["light_n", "Вимірів «світло» поспіль для дня", 1, 10, ""],
+  ["soil_type", "Датчик вологості", 0, 1, "0 ємнісний, 1 електроди"],
+  ["soil_dry", "Датчик у сухому ґрунті, мВ", 0, 3300, "краще кнопкою «Сухо»"],
+  ["soil_wet", "Датчик у мокрому ґрунті, мВ", 0, 3300, "краще кнопкою «Мокро»"],
+  ["soil_warm_ms", "Прогрів датчика, мс", 5, 3000, ""],
+  ["pump_type", "Насос", 0, 1, "0 DC-мотор, 1 кроковий"],
+  ["step_hz", "Кроків за секунду (кроковий)", 50, 5000, ""],
+  ["v_nowater", "Без поливу нижче, мВ", 3000, 4200, ""],
+  ["v_sleep", "Повний сон нижче, мВ", 3000, 4200, ""],
+  ["v_pumpstop", "Зупинити насос під час поливу нижче, мВ", 3000, 4200, ""],
+  ["v_ota", "Оновлення прошивки від, мВ", 3000, 4200, ""],
+  ["vbat_cal", "Множник дільника батареї × 1000", 800, 1200, "краще через калібрування"],
+  ["ble_min", "Вимкнути Bluetooth після бездіяльності, хв", 1, 30, ""],
+  ["xtal", "Годинник від кварцу 32,768 кГц", 0, 1, "1 так, 0 ні"],
+];
+
+// ---------- Стан ----------
+const $ = (id) => document.getElementById(id);
+const enc = new TextEncoder();
+const dec = new TextDecoder("utf-8");
+let device = null, ch = {}, busy = Promise.resolve(), waiter = null;
+let deviceSettings = {}, logRecords = [], info = {}, otaCancel = false;
+
+function logLine(s) {
+  const c = $("console");
+  c.textContent += new Date().toLocaleTimeString("uk-UA") + "  " + s + "\n";
+  c.scrollTop = c.scrollHeight;
+}
+function sleepMs(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+// Одна команда за раз: запис → чекаємо notify у RESULT → дочитуємо повне значення.
+function exchange(charName, text, timeoutMs = 10000) {
+  const run = async () => {
+    const got = new Promise((resolve, reject) => {
+      const t = setTimeout(() => { waiter = null; reject(new Error("пристрій не відповів")); }, timeoutMs);
+      waiter = (v) => { clearTimeout(t); waiter = null; resolve(v); };
+    });
+    logLine("→ " + text);
+    await ch[charName].writeValueWithResponse(enc.encode(text));
+    let reply = await got;
+    // Сповіщення обрізається до MTU − 3; повний текст дочитуємо.
+    try { reply = dec.decode(await ch.result.readValue()); } catch (e) { /* лишаємо як є */ }
+    logLine("← " + reply.replace(/\n/g, " | "));
+    return reply;
+  };
+  const p = busy.then(run, run);
+  busy = p.catch(() => {});
+  return p;
+}
+
+function parseKv(text) {
+  const out = {};
+  for (const line of text.split("\n")) {
+    const i = line.indexOf("=");
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function setConnected(on) {
+  for (const id of ["secStatus", "secLog", "secSettings", "secCalib", "secOta", "secService"]) $(id).classList.toggle("hidden", !on);
+  $("help").classList.toggle("hidden", on);
+  $("btnConnect").classList.toggle("hidden", on);
+  $("btnDisconnect").classList.toggle("hidden", !on);
+  if (!on) { $("conn").textContent = "не підключено"; $("title").textContent = "Поливалка для відводків"; }
+}
+
+// ---------- Підключення ----------
+async function connect() {
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      filters: [{ namePrefix: "AW-" }, { services: [UUID.service] }],
+      optionalServices: [UUID.service],
+    });
+  } catch (e) { if (e.name !== "NotFoundError") alert("Не вдалося: " + e.message); return; }
+  device.addEventListener("gattserverdisconnected", onDisconnected);
+  $("conn").textContent = "підключаюся…";
+  try {
+    const server = await device.gatt.connect();
+    const svc = await server.getPrimaryService(UUID.service);
+    for (const k of Object.keys(UUID)) if (k !== "service") ch[k] = await svc.getCharacteristic(UUID[k]);
+    ch.result.addEventListener("characteristicvaluechanged", (ev) => {
+      const v = dec.decode(ev.target.value);
+      if (waiter) waiter(v); else logLine("← " + v.replace(/\n/g, " | "));
+    });
+    await ch.result.startNotifications();
+    ch.info.addEventListener("characteristicvaluechanged", () => refreshInfo(false));
+    await ch.info.startNotifications();
+    $("conn").textContent = device.name || "підключено";
+    setConnected(true);
+    logLine("підключено: " + device.name);
+    await syncTime();
+    await refreshInfo(true);
+    await loadSettings();
+  } catch (e) {
+    logLine("помилка: " + e.message);
+    alert("Помилка підключення: " + e.message);
+    try { device.gatt.disconnect(); } catch (_) {}
+  }
+}
+function onDisconnected() {
+  logLine("з'єднання розірвано");
+  if (waiter) waiter("error розірвано");
+  setConnected(false);
+}
+
+// ---------- Стан і час ----------
+async function refreshInfo(full) {
+  try {
+    const text = dec.decode(await ch.info.readValue());
+    info = parseKv(text);
+    renderInfo();
+  } catch (e) { if (full) logLine("INFO: " + e.message); }
+}
+function renderInfo() {
+  const i = info;
+  $("title").textContent = i.name ? i.name : "Поливалка";
+  const bat = Number(i.vbat_mv);
+  const batClass = bat && bat < 3400 ? "bad" : bat && bat < 3600 ? "warn" : "good";
+  const phases = { "0": "чекає ночі", "1": "після першого поливу", "2": "після другого поливу" };
+  const items = [
+    ["Акумулятор", i.vbat_mv ? (bat / 1000).toFixed(2) + " В · " + i.bat_pct + "%" : "—", batClass],
+    ["Вологість", i.soil_pct && i.soil_pct !== "-" ? i.soil_pct + " %" : "не відкалібровано", ""],
+    ["Датчик, мВ", i.soil_mv || "—", ""],
+    ["Світло, мВ", (i.light_mv || "—") + (i.dark === "1" ? " · темно" : " · світло"), ""],
+    ["Час пристрою", i.synced === "1" ? i.time : "не синхронізовано", i.synced === "1" ? "" : "warn"],
+    ["Кварц", i.xtal === "1" ? "працює" : "не запустився", i.xtal === "1" ? "" : "warn"],
+    ["Стан поливу", (phases[i.phase] || i.phase) + (i.checked === "1" ? " · сьогодні перевірено" : ""), ""],
+    ["Насос", i.pump === "stepper" ? "кроковий" : "DC", ""],
+    ["Журнал", (i.log || "0") + " записів", ""],
+    ["Прошивка", (i.fw || "?") + " · чип " + (i.chip || "?"), ""],
+  ];
+  $("stats").innerHTML = "";
+  for (const [k, v, cls] of items) {
+    const d = document.createElement("div");
+    d.className = "stat";
+    d.innerHTML = '<div class="k"></div><div class="v"></div>';
+    d.querySelector(".k").textContent = k;
+    const vv = d.querySelector(".v");
+    vv.textContent = v;
+    if (cls) vv.classList.add(cls);
+    $("stats").appendChild(d);
+  }
+}
+async function syncTime() {
+  try {
+    const r = await exchange("time", String(Date.now()));
+    $("syncNote").textContent = r.startsWith("T ok") ? "Час синхронізовано. " + r.slice(4).trim() : "Час: " + r;
+  } catch (e) { $("syncNote").textContent = "Час не синхронізовано: " + e.message; }
+}
+
+// ---------- Команди ----------
+async function command(cmd, timeoutMs) {
+  try {
+    const r = await exchange("cmd", cmd, timeoutMs);
+    if (r.startsWith("C ok\n")) { info = parseKv(r.slice(5)); renderInfo(); return r; }
+    if (r.startsWith("C error")) alert(r.slice(8));
+    if (/^C ok (soil_|vbat_cal|settings reset)/.test(r)) await loadSettings();
+    if (/^C ok log cleared/.test(r)) { logRecords = []; renderLog(); }
+    return r;
+  } catch (e) { alert("Команда «" + cmd + "»: " + e.message); }
+}
+
+// ---------- Журнал ----------
+function decodeRecord(dv, off) {
+  const raw = new Uint8Array(dv.buffer, dv.byteOffset + off + 28, 100);
+  const z = raw.indexOf(0);
+  return {
+    seq: dv.getUint32(off, true), epoch: dv.getUint32(off + 4, true),
+    uptimeMs: dv.getUint32(off + 8, true), boot: dv.getUint16(off + 12, true),
+    type: dv.getUint8(off + 14), res: dv.getUint8(off + 15),
+    soilBefore: dv.getInt16(off + 16, true), soilAfter: dv.getInt16(off + 18, true),
+    pumpDs: dv.getUint16(off + 20, true), vbatMv: dv.getUint16(off + 22, true),
+    batPct: dv.getUint8(off + 24),
+    text: dec.decode(raw.subarray(0, z < 0 ? 100 : z)),
+  };
+}
+function timeText(r) {
+  if (r.epoch >= VALID_EPOCH) return new Date(r.epoch * 1000).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "short" });
+  return "+" + Math.round(r.epoch / 60) + " хв від старту " + r.boot;
+}
+async function readLog() {
+  $("btnLog").disabled = true;
+  const prog = $("logProg");
+  try {
+    const c = await exchange("logCtrl", "count");
+    const total = parseInt(c.split(" ")[2], 10) || 0;
+    logRecords = [];
+    prog.max = Math.max(total, 1); prog.value = 0; prog.classList.remove("hidden");
+    for (let i = 0; i < total; i += 4) {
+      const r = await exchange("logCtrl", "read " + i);
+      const parts = r.split(" ");
+      if (parts[1] !== "ok") throw new Error(r);
+      const k = parseInt(parts[3], 10);
+      const dv = await ch.logData.readValue();
+      for (let j = 0; j < k && (j + 1) * REC <= dv.byteLength; j++) logRecords.push(decodeRecord(dv, j * REC));
+      prog.value = i + k;
+      $("logNote").textContent = "Зчитано " + logRecords.length + " з " + total;
+    }
+    $("logNote").textContent = "Зчитано " + logRecords.length + " записів.";
+    $("btnCsv").disabled = logRecords.length === 0;
+    renderLog();
+  } catch (e) { $("logNote").textContent = "Не вдалося дочитати журнал: " + e.message; }
+  prog.classList.add("hidden");
+  $("btnLog").disabled = false;
+}
+function renderLog() {
+  const only = $("onlyWater").checked;
+  const rows = logRecords.filter((r) => !only || WATER_TYPES.has(r.type) || r.res === 1).reverse();
+  const box = $("log");
+  if (!rows.length) { box.innerHTML = logRecords.length ? '<p class="muted">Немає записів за цим фільтром.</p>' : ""; return; }
+  const t = document.createElement("table");
+  t.innerHTML = "<thead><tr><th>Час</th><th>Подія</th><th>Вологість</th><th>Полив</th><th>Акум.</th></tr></thead>";
+  const tb = document.createElement("tbody");
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const soil = (r.soilBefore >= 0 ? (r.soilBefore / 10).toFixed(0) : "—") + (r.soilAfter >= 0 ? " → " + (r.soilAfter / 10).toFixed(0) : "") + (r.soilBefore >= 0 ? " %" : "");
+    const cells = [
+      timeText(r),
+      (EVENTS[r.type] || "Подія " + r.type) + (r.text ? "\n" + r.text : ""),
+      soil,
+      r.pumpDs ? (r.pumpDs / 10).toFixed(1) + " с" : "",
+      r.vbatMv ? (r.vbatMv / 1000).toFixed(2) + " В" : "",
+    ];
+    cells.forEach((v, idx) => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      if (idx === 1) { td.style.whiteSpace = "pre-line"; if (r.res === 1) td.className = "bad"; }
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  }
+  t.appendChild(tb);
+  box.innerHTML = "";
+  box.appendChild(t);
+}
+function saveCsv() {
+  const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+  const head = ["seq", "time", "epoch", "boot", "type", "event", "res", "soil_before", "soil_after", "pump_s", "vbat_v", "bat_pct", "text"];
+  const lines = [head.join(",")];
+  for (const r of logRecords) {
+    lines.push([r.seq, q(timeText(r)), r.epoch, r.boot, r.type, q(EVENTS[r.type] || ""), r.res,
+      r.soilBefore >= 0 ? r.soilBefore / 10 : "", r.soilAfter >= 0 ? r.soilAfter / 10 : "",
+      r.pumpDs / 10, r.vbatMv / 1000, r.batPct, q(r.text)].join(","));
+  }
+  const name = (info.name || info.chip || "aw").replace(/[^\p{L}\p{N}_-]+/gu, "_");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\n")], { type: "text/csv" }));
+  a.download = "air-waterer-" + name + "-" + new Date().toISOString().slice(0, 10) + ".csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// ---------- Налаштування ----------
+async function loadSettings() {
+  try {
+    deviceSettings = parseKv(dec.decode(await ch.settings.readValue()));
+    renderSettings();
+    $("settingsNote").textContent = "";
+  } catch (e) { $("settingsNote").textContent = "Не вдалося прочитати: " + e.message; }
+}
+function renderSettings() {
+  const body = $("settingsBody");
+  body.innerHTML = "";
+  for (const [key, label, min, max, hint] of SETTINGS) {
+    const tr = document.createElement("tr");
+    const td1 = document.createElement("td");
+    td1.textContent = label;
+    if (hint) { const h = document.createElement("span"); h.className = "hint"; h.textContent = hint; td1.appendChild(h); }
+    const td2 = document.createElement("td");
+    const inp = document.createElement("input");
+    inp.dataset.key = key;
+    if (key === "name") { inp.type = "text"; inp.maxLength = 24; inp.style.width = "100%"; }
+    else { inp.type = "number"; inp.min = min; inp.max = max; inp.step = 1; }
+    inp.value = deviceSettings[key] ?? "";
+    inp.addEventListener("input", () => { tr.classList.toggle("changed", inp.value !== (deviceSettings[key] ?? "")); updateSaveBtn(); });
+    td2.appendChild(inp);
+    tr.append(td1, td2);
+    body.appendChild(tr);
+  }
+  updateSaveBtn();
+}
+function changedSettings() {
+  const out = [];
+  for (const inp of document.querySelectorAll("#settingsBody input")) {
+    const key = inp.dataset.key;
+    if (inp.value !== (deviceSettings[key] ?? "")) out.push([key, inp.value, inp]);
+  }
+  return out;
+}
+function updateSaveBtn() { $("btnSave").disabled = changedSettings().length === 0; }
+async function saveSettings() {
+  const changes = changedSettings();
+  for (const [key, val, inp] of changes) {
+    if (key === "name") {
+      if (enc.encode(val).length > 24) { alert("Назва довша за 24 байти (кирилиця — 2 байти на літеру)."); return; }
+      if (/[\n=]/.test(val)) { alert("У назві не можна «=» і переносів рядка."); return; }
+      continue;
+    }
+    const n = Number(val);
+    if (!Number.isInteger(n) || n < Number(inp.min) || n > Number(inp.max)) { alert("«" + key + "»: потрібне ціле число від " + inp.min + " до " + inp.max); inp.focus(); return; }
+  }
+  const text = changes.map(([k, v]) => k + "=" + v.trim()).join("\n");
+  try {
+    const r = await exchange("settings", text);
+    $("settingsNote").textContent = r.startsWith("S ok") ? "Збережено." : "Не збережено: " + r.replace(/^S error\s*/, "");
+    await loadSettings();
+    await refreshInfo(false);
+  } catch (e) { $("settingsNote").textContent = "Не збережено: " + e.message; }
+}
+
+// ---------- Оновлення прошивки ----------
+async function runOta() {
+  const file = $("otaFile").files[0];
+  if (!file) return;
+  const data = new Uint8Array(await file.arrayBuffer());
+  if (data[0] !== 0xE9) { alert("Це не схоже на прошивку ESP32 (файл має починатися з байта E9). Потрібен firmware.bin, а не bootloader чи partitions."); return; }
+  if (data.length > 0x1C0000) { alert("Файл більший за розділ прошивки (1,75 МБ)."); return; }
+  if (!confirm("Оновити прошивку на " + (info.name || "пристрої") + "? Розмір " + (data.length / 1024).toFixed(0) + " КБ.")) return;
+
+  otaCancel = false;
+  const prog = $("otaProg"), note = $("otaNote");
+  $("btnOta").disabled = true; $("btnOtaAbort").classList.remove("hidden");
+  prog.max = data.length; prog.value = 0; prog.classList.remove("hidden");
+  let chunk = Number($("otaChunk").value);
+  const started = Date.now();
+  try {
+    const b = await exchange("otaCtrl", "begin " + data.length, 15000);
+    if (!b.startsWith("O ok")) throw new Error(b.replace(/^O error\s*/, ""));
+    let off = 0;
+    while (off < data.length) {
+      if (otaCancel) throw new Error("скасовано");
+      const part = data.subarray(off, Math.min(off + chunk, data.length));
+      try {
+        await ch.otaData.writeValueWithResponse(part);
+      } catch (e) {
+        if (chunk > 180 && device.gatt.connected) {
+          chunk = chunk > 244 ? 244 : 180;
+          logLine("OTA: шматок не пройшов, зменшую до " + chunk + " Б");
+          continue;  // той самий зсув ще раз
+        }
+        throw e;
+      }
+      off += part.length;
+      prog.value = off;
+      const sec = (Date.now() - started) / 1000;
+      const left = off ? Math.round(sec / off * (data.length - off)) : 0;
+      note.textContent = Math.floor(off * 100 / data.length) + "% · лишилось приблизно " + left + " с";
+    }
+    // Пристрій пише у флеш у головному циклі; чекаємо, поки допише.
+    for (let i = 0; i < 20; i++) {
+      const s = await exchange("otaCtrl", "status");
+      const p = s.split(" ");
+      if (p[1] === "status" && p[2] === p[3]) break;
+      if (i === 19) throw new Error("пристрій прийняв не весь файл: " + s);
+      await sleepMs(300);
+    }
+    note.textContent = "Файл передано, пристрій перевіряє і перезапускається…";
+    const e = await exchange("otaCtrl", "end", 20000);
+    if (!e.startsWith("O ok")) throw new Error(e.replace(/^O error\s*/, ""));
+    note.textContent = "Готово. Пристрій перезапускається з новою прошивкою. Натисни на ньому кнопку, підключись знову і перевір версію в «Стані».";
+  } catch (e) {
+    note.textContent = "Оновлення не вдалося: " + e.message + ". Стара прошивка лишається.";
+    if (device && device.gatt.connected) { try { await exchange("otaCtrl", "abort"); } catch (_) {} }
+  }
+  $("btnOta").disabled = !$("otaFile").files.length; $("btnOtaAbort").classList.add("hidden");
+}
+
+// ---------- Кнопки ----------
+$("btnConnect").onclick = connect;
+$("btnDisconnect").onclick = () => device && device.gatt.disconnect();
+$("btnSync").onclick = syncTime;
+$("btnLog").onclick = readLog;
+$("btnCsv").onclick = saveCsv;
+$("onlyWater").onchange = renderLog;
+$("btnSave").onclick = saveSettings;
+$("btnReload").onclick = loadSettings;
+$("btnVbat").onclick = () => {
+  const v = Number($("vbatIn").value);
+  if (!(v > 2.5 && v < 4.4)) { alert("Введи напругу з тестера, наприклад 3.95"); return; }
+  command("calib vbat " + v.toFixed(2));
+};
+$("btnPump").onclick = () => {
+  const s = parseInt($("pumpIn").value, 10);
+  if (!(s >= 1 && s <= 60)) { alert("Від 1 до 60 секунд"); return; }
+  command("pump " + s, (s + 15) * 1000);
+};
+$("btnCheck").onclick = async () => {
+  if (!confirm("Зробити вечірню перевірку зараз? Якщо сухо, пристрій поллє, а повторний вимір зробить після завершення сеансу Bluetooth.")) return;
+  const r = await command("check", 60000);
+  if (r && r.startsWith("C ok")) alert("Перевірку зроблено. Подробиці будуть у журналі.");
+};
+$("otaFile").onchange = () => { $("btnOta").disabled = !$("otaFile").files.length; };
+$("btnOta").onclick = runOta;
+$("btnOtaAbort").onclick = () => { otaCancel = true; };
+for (const b of document.querySelectorAll("button[data-cmd]")) {
+  b.onclick = async () => {
+    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+    const r = await command(b.dataset.cmd);
+    if (r && b.dataset.cmd === "identify") logLine("пристрій блимає 5 с");
+  };
+}
+
+if (!navigator.bluetooth) {
+  $("nobt").style.display = "block";
+  $("btnConnect").disabled = true;
+}
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
