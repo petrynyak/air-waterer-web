@@ -216,6 +216,7 @@ const $ = (id) => document.getElementById(id);
 const enc = new TextEncoder();
 const dec = new TextDecoder("utf-8");
 let device = null, ch = {}, busy = Promise.resolve(), waiter = null;
+let infoPending = false, resultReading = false;
 let deviceSettings = {}, logRecords = [], info = {}, otaCancel = false;
 
 function logLine(s) {
@@ -224,6 +225,14 @@ function logLine(s) {
   c.scrollTop = c.scrollHeight;
 }
 function sleepMs(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+// Усі операції GATT — по одній, через спільну чергу. Android не ставить їх у чергу сам:
+// друга операція, поки йде перша, одразу дає «GATT operation failed for unknown reason».
+function gatt(fn) {
+  const p = busy.then(fn, fn);
+  busy = p.catch(() => {});
+  return p;
+}
 
 // Одна команда за раз: запис → чекаємо notify у RESULT → дочитуємо повне значення.
 function exchange(charName, text, timeoutMs = 10000) {
@@ -236,13 +245,21 @@ function exchange(charName, text, timeoutMs = 10000) {
     await ch[charName].writeValueWithResponse(enc.encode(text));
     let reply = await got;
     // Сповіщення обрізається до MTU − 3; повний текст дочитуємо.
+    // Читання теж викликає characteristicvaluechanged (Chrome на Android) — його ігноруємо.
+    resultReading = true;
     try { reply = dec.decode(await ch.result.readValue()); } catch (e) { /* лишаємо як є */ }
+    finally { resultReading = false; }
     logLine("← " + reply.replace(/\n/g, " | "));
     return reply;
   };
-  const p = busy.then(run, run);
-  busy = p.catch(() => {});
-  return p;
+  return gatt(run);
+}
+
+// Сповіщення INFO: дочитати стан один раз. Поки читання чекає в черзі або йде, нові
+// сповіщення (і подія від самого читання) нічого не додають — інакше читання нескінченне.
+function onInfoChanged() {
+  if (infoPending) return;
+  refreshInfo(false);
 }
 
 function parseKv(text) {
@@ -278,11 +295,12 @@ async function connect() {
     for (const k of Object.keys(UUID)) if (k !== "service") ch[k] = await svc.getCharacteristic(UUID[k]);
     ch.result.addEventListener("characteristicvaluechanged", (ev) => {
       const v = dec.decode(ev.target.value);
+      if (resultReading) return;
       if (waiter) waiter(v); else logLine("← " + v.replace(/\n/g, " | "));
     });
-    await ch.result.startNotifications();
-    ch.info.addEventListener("characteristicvaluechanged", () => refreshInfo(false));
-    await ch.info.startNotifications();
+    await gatt(() => ch.result.startNotifications());
+    ch.info.addEventListener("characteristicvaluechanged", onInfoChanged);
+    await gatt(() => ch.info.startNotifications());
     $("conn").textContent = device.name || "підключено";
     setConnected(true);
     logLine("підключено: " + device.name);
@@ -303,11 +321,13 @@ function onDisconnected() {
 
 // ---------- Стан і час ----------
 async function refreshInfo(full) {
+  infoPending = true;
   try {
-    const text = dec.decode(await ch.info.readValue());
+    const text = dec.decode(await gatt(() => ch.info.readValue()));
     info = parseKv(text);
     renderInfo();
   } catch (e) { if (full) logLine("INFO: " + e.message); }
+  finally { infoPending = false; }
 }
 function renderInfo() {
   const i = info;
@@ -389,7 +409,7 @@ async function readLog() {
       const parts = r.split(" ");
       if (parts[1] !== "ok") throw new Error(r);
       const k = parseInt(parts[3], 10);
-      const dv = await ch.logData.readValue();
+      const dv = await gatt(() => ch.logData.readValue());
       for (let j = 0; j < k && (j + 1) * REC <= dv.byteLength; j++) logRecords.push(decodeRecord(dv, j * REC));
       prog.value = i + k;
       $("logNote").textContent = "Зчитано " + logRecords.length + " з " + total;
@@ -451,7 +471,7 @@ function saveCsv() {
 // ---------- Налаштування ----------
 async function loadSettings() {
   try {
-    deviceSettings = parseKv(dec.decode(await ch.settings.readValue()));
+    deviceSettings = parseKv(dec.decode(await gatt(() => ch.settings.readValue())));
     renderSettings();
     $("settingsNote").textContent = "";
   } catch (e) { $("settingsNote").textContent = "Не вдалося прочитати: " + e.message; }
@@ -529,7 +549,7 @@ async function runOta() {
       if (otaCancel) throw new Error("скасовано");
       const part = data.subarray(off, Math.min(off + chunk, data.length));
       try {
-        await ch.otaData.writeValueWithResponse(part);
+        await gatt(() => ch.otaData.writeValueWithResponse(part));
       } catch (e) {
         if (chunk > 180 && device.gatt.connected) {
           chunk = chunk > 244 ? 244 : 180;
