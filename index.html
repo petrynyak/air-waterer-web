@@ -361,7 +361,11 @@ function renderInfo() {
 }
 async function syncTime() {
   try {
-    const r = await exchange("time", String(Date.now()));
+    const t0 = Date.now();
+    let r = await exchange("time", String(t0));
+    // Перший запис після підключення може чекати на вікно коду спарювання: тоді час уже застарів
+    // на ті секунди, поки вводили код. Повторити зі свіжим часом.
+    if (Date.now() - t0 > 2000) r = await exchange("time", String(Date.now()));
     $("syncNote").textContent = r.startsWith("T ok") ? "Час синхронізовано. " + r.slice(4).trim() : "Час: " + r;
   } catch (e) { $("syncNote").textContent = "Час не синхронізовано: " + e.message; }
 }
