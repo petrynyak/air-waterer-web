@@ -545,6 +545,13 @@ async function runOta() {
   prog.max = data.length; prog.value = 0; prog.classList.remove("hidden");
   let chunk = Number($("otaChunk").value);
   const started = Date.now();
+  // Екран не гасне, поки йде заливка: у фоні Android призупиняє сторінку, дані перестають іти, і за 60 с
+  // пристрій скасовує оновлення. Wake Lock є лише в безпечному контексті (https) і не всюди.
+  let wakeLock = null;
+  try { if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen"); } catch (_) {}
+  const onHidden = () => { if (document.hidden) logLine("OTA: сторінка у фоні — заливка може зупинитись"); };
+  document.addEventListener("visibilitychange", onHidden);
+  note.textContent = "Не вимикай екран і не виходь зі сторінки, поки йде оновлення (~4 хв).";
   try {
     const b = await exchange("otaCtrl", "begin " + data.length, 15000);
     if (!b.startsWith("O ok")) throw new Error(b.replace(/^O error\s*/, ""));
@@ -566,7 +573,7 @@ async function runOta() {
       prog.value = off;
       const sec = (Date.now() - started) / 1000;
       const left = off ? Math.round(sec / off * (data.length - off)) : 0;
-      note.textContent = Math.floor(off * 100 / data.length) + "% · лишилось приблизно " + left + " с";
+      note.textContent = Math.floor(off * 100 / data.length) + "% · лишилось приблизно " + left + " с · не виходь зі сторінки";
     }
     // Пристрій пише у флеш у головному циклі; чекаємо, поки допише.
     for (let i = 0; i < 20; i++) {
@@ -584,6 +591,8 @@ async function runOta() {
     note.textContent = "Оновлення не вдалося: " + e.message + ". Стара прошивка лишається.";
     if (device && device.gatt.connected) { try { await exchange("otaCtrl", "abort"); } catch (_) {} }
   }
+  document.removeEventListener("visibilitychange", onHidden);
+  if (wakeLock) { try { await wakeLock.release(); } catch (_) {} }
   $("btnOta").disabled = !$("otaFile").files.length; $("btnOtaAbort").classList.add("hidden");
 }
 
