@@ -190,6 +190,8 @@ const SETTINGS = [
   ["soil_min", "Поливати, якщо вологість нижче, %", 0, 100, ""],
   ["water_s", "Тривалість поливу, с", 1, 120, ""],
   ["extra_s", "Надбавка до другого поливу, с", 0, 120, ""],
+  ["pulse_s", "Найдовший імпульс поливу, с", 1, 240, "полив ділиться на імпульси з паузами, щоб суха земля вбирала воду; не менше за тривалість поливу = одним заходом"],
+  ["soak_s", "Пауза між імпульсами, с", 1, 120, "насос стоїть, вода вбирається; полив з паузами — до 30 хв"],
   ["recheck_min", "Повторний вимір через, хв", 1, 60, ""],
   ["rise_min", "Вологість має зрости щонайменше на, п.п.", 1, 50, ""],
   ["wake_min", "Пробуджуватися для виміру світла раз на, хв", 1, 120, ""],
@@ -473,6 +475,14 @@ function saveCsv() {
 }
 
 // ---------- Налаштування ----------
+// Скільки чекати відповіді на «check»: полив з паузами між імпульсами (pulse_s, soak_s) плюс запас.
+function checkTimeoutMs() {
+  const w = Number(deviceSettings.water_s) || 120;
+  const p = Number(deviceSettings.pulse_s) || w;
+  const soak = Number(deviceSettings.soak_s) || 0;
+  const pulses = p >= w ? 1 : Math.ceil(w / p);
+  return (w + (pulses - 1) * soak + 60) * 1000;
+}
 async function loadSettings() {
   try {
     deviceSettings = parseKv(dec.decode(await gatt(() => ch.settings.readValue())));
@@ -617,7 +627,7 @@ $("btnPump").onclick = () => {
 };
 $("btnCheck").onclick = async () => {
   if (!confirm("Зробити вечірню перевірку зараз? Якщо сухо, пристрій поллє, а повторний вимір зробить після завершення сеансу Bluetooth.")) return;
-  const r = await command("check", 60000);
+  const r = await command("check", checkTimeoutMs());
   if (r && r.startsWith("C ok")) alert("Перевірку зроблено. Подробиці будуть у журналі.");
 };
 $("otaFile").onchange = () => { $("btnOta").disabled = !$("otaFile").files.length; };
